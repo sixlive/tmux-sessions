@@ -237,8 +237,14 @@ func TestTPMSkipsDownloadWhenHeadUnchanged(t *testing.T) {
 func TestTPMRedownloadsWhenHeadChanges(t *testing.T) {
 	e := newTPMEnv(t, "tmux-sessions", false)
 	e.load()
-	// Stand in for the old release: anything but the real binary.
-	if err := os.WriteFile(e.managedBin(), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+	// Stand in for the old release: anything but the real binary. Replace it
+	// by rename, as install.sh does: the first load's daemon is running this
+	// binary, and Linux refuses to write to a running executable (ETXTBSY).
+	stale := e.managedBin() + ".stale"
+	if err := os.WriteFile(stale, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(stale, e.managedBin()); err != nil {
 		t.Fatal(err)
 	}
 	e.commit("tpm update")
