@@ -57,6 +57,22 @@ If tmux was started with `tmux start-server`, the server has no sessions yet, an
 
 `run-shell` uses the `PATH` the tmux server started with. If tmux says it can't find `tmux-sessions`, use the full path to the binary in those three lines.
 
+### With TPM
+
+If you use [TPM](https://github.com/tmux-plugins/tpm), add the plugin next to your others and skip everything above:
+
+```tmux
+set -g @plugin 'sixlive/tmux-sessions'
+```
+
+Hit `prefix` + `I` to install it. The plugin runs `boot` and sets up `prefix` + `C-s` and `prefix` + `C-r` for you.
+
+If `tmux-sessions` is already on your `PATH`, the plugin uses that one. If it isn't, the plugin downloads the release binary into its own folder the first time it loads, and again after `prefix` + `U` pulls a new version. Pin a release with `set -g @plugin 'sixlive/tmux-sessions#v0.1.0'`.
+
+Settings still live in the config file below. There aren't any `@tmux-sessions` options.
+
+Keep TPM's `run '~/.tmux/plugins/tpm/tpm'` line in the foreground (no `-b`) for the same reason as above.
+
 ## How it works
 
 `boot` runs every time tmux loads your config. When the server has just started, it restores your sessions. Then it starts a small daemon that saves every 15 minutes and quits when the tmux server does. Re-sourcing your config won't restore a second time.

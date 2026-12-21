@@ -31,12 +31,13 @@ detect_platform() {
 	esac
 }
 
-# fetch URL FILE
+# fetch URL FILE. Timeouts matter: the TPM plugin runs this while tmux is
+# starting, so a stalled connection must fail instead of hanging tmux.
 fetch() {
 	if command -v curl >/dev/null 2>&1; then
-		curl -fsSL "$1" -o "$2"
+		curl -fsSL --connect-timeout 10 --max-time 120 "$1" -o "$2"
 	elif command -v wget >/dev/null 2>&1; then
-		wget -q "$1" -O "$2"
+		wget -q --timeout=10 --tries=2 "$1" -O "$2"
 	else
 		die "curl or wget is required"
 	fi

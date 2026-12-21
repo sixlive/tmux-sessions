@@ -87,12 +87,12 @@ func TestSplitRecordsKeepsGoodRecords(t *testing.T) {
 func TestArgs(t *testing.T) {
 	c := &Client{SocketName: "n", ConfigFile: "/dev/null"}
 	got := c.Args("list-sessions")
-	want := []string{"-L", "n", "-f", "/dev/null", "list-sessions"}
+	want := []string{"-u", "-L", "n", "-f", "/dev/null", "list-sessions"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("got %q want %q", got, want)
 	}
 	c = &Client{SocketPath: "/s"}
-	if got := c.Args("x"); !slices.Equal(got, []string{"-S", "/s", "x"}) {
+	if got := c.Args("x"); !slices.Equal(got, []string{"-u", "-S", "/s", "x"}) {
 		t.Fatalf("got %q", got)
 	}
 }

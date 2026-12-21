@@ -76,8 +76,13 @@ func (c *Client) Describe() string {
 }
 
 // Args returns the full argv (without the binary) for a tmux command.
+//
+// -u always: without a UTF-8 locale (LANG=C, or none under launchd, cron or
+// env -i) the tmux client replaces control and non-ASCII bytes in its output
+// with "_", which would turn the \x1f field separator, and any non-ASCII
+// session name or path, into underscores.
 func (c *Client) Args(args ...string) []string {
-	var out []string
+	out := []string{"-u"}
 	if c.SocketName != "" {
 		out = append(out, "-L", c.SocketName)
 	}
