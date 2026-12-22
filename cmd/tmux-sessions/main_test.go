@@ -278,7 +278,9 @@ func sessionExists(s *testtmux.Server, name string) bool {
 // over the active pane.
 func TestNotifyShowsMessageAndKeepsStdoutEmpty(t *testing.T) {
 	s := testtmux.Start(t)
-	s.NewSession("x", testtmux.TempDir(t), 80, 24)
+	// A shell still starting up changes the pane's command and window name,
+	// and "nothing changed" needs two equal saves.
+	s.WaitForShell(s.NewSession("x", testtmux.TempDir(t), 80, 24))
 	c := newCLI(t)
 
 	c.mustRun("save", "--socket-name", s.Name)
