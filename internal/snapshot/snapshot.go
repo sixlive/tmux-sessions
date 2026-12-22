@@ -19,7 +19,6 @@ type Snapshot struct {
 	TmuxVersion string    `json:"tmux_version"`
 	Server      Server    `json:"server"`
 	Sessions    []Session `json:"sessions"`
-	Client      *Client   `json:"client"`
 }
 
 // Server identifies the tmux server instance a snapshot came from.
@@ -77,12 +76,6 @@ type Restore struct {
 	Kind      Kind     `json:"kind"`
 	Argv      []string `json:"argv"`
 	SessionID string   `json:"session_id,omitempty"` // claude only
-}
-
-// Client is where the most recently active client was.
-type Client struct {
-	Session     string `json:"session"`
-	LastSession string `json:"last_session"`
 }
 
 // PaneCount returns the number of panes across all sessions.

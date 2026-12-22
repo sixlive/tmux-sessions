@@ -1,7 +1,6 @@
 package restore_test
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,7 +9,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -163,7 +161,7 @@ func dump(s *snapshot.Snapshot) string {
 	if s == nil {
 		return "<nil>"
 	}
-	b, _ := snapshot.Marshal(&snapshot.Snapshot{Version: 1, Sessions: comparable(s), Client: s.Client})
+	b, _ := snapshot.Marshal(&snapshot.Snapshot{Version: 1, Sessions: comparable(s)})
 	return string(b)
 }
 
@@ -370,145 +368,31 @@ func TestExistingSessionsLeftAlone(t *testing.T) {
 	}
 }
 
-// savedWithClient saves the fixture with a client on beta (last: alpha).
-func savedWithClient(t *testing.T, d dirs) *snapshot.Snapshot {
-	t.Helper()
+// Restore brings sessions back; it never moves the user or closes the
+// session they are in, even one that looks like tmux's default "0".
+func TestClientStaysInItsSession(t *testing.T) {
+	d := makeDirs(t)
 	a := testtmux.Start(t)
 	buildFixture(a, d, 0)
-	ca := a.AttachControl("alpha")
-	a.Run("switch-client", "-c", ca, "-t", "=beta")
+	a.AttachControl("beta")
 	saved := saveTo(t, a, t.TempDir(), nil)
-	if saved.Client == nil || saved.Client.Session != "beta" || saved.Client.LastSession != "alpha" {
-		t.Fatalf("saved client %+v", saved.Client)
-	}
 	a.Kill()
-	return saved
-}
 
-func clientState(s *testtmux.Server) [][]string {
-	return s.Query([]string{"#{client_name}", "#{client_session}", "#{client_last_session}"}, "list-clients")
-}
-
-func sessionExists(s *testtmux.Server, name string) bool {
-	_, err := s.Client.Run(context.Background(), "has-session", "-t", "="+name)
-	return err == nil
-}
-
-func TestClientSwitchedToSavedSession(t *testing.T) {
-	d := makeDirs(t)
-	saved := savedWithClient(t, d)
-
-	b := testtmux.Start(t)
-	b.NewSession("scratch", d.alpha, 80, 24)
-	cb := b.AttachControl("scratch")
-	restoreOnto(t, b, saved, t.TempDir())
-	got := clientState(b)
-	if len(got) != 1 || got[0][0] != cb || got[0][1] != "beta" || got[0][2] != "alpha" {
-		t.Fatalf("client after restore: %q", got)
-	}
-	if !sessionExists(b, "scratch") {
-		t.Fatal("named session the client came from was killed")
-	}
-}
-
-// `tmux` with no arguments makes session "0"; restoring from it must not
-// leave that throwaway session behind.
-func TestAutoCreatedPlaceholderRemoved(t *testing.T) {
-	d := makeDirs(t)
-	saved := savedWithClient(t, d)
-
-	b := testtmux.Start(t)
-	p := b.NewSession("0", d.alpha, 80, 24)
-	b.WaitForPaneCwd(p, d.alpha)
-	b.AttachControl("0")
-	restoreOnto(t, b, saved, t.TempDir())
-	if sessionExists(b, "0") {
-		t.Fatal("placeholder session 0 still exists")
-	}
-	if got := clientState(b); len(got) != 1 || got[0][1] != "beta" {
-		t.Fatalf("client after restore: %q", got)
-	}
-}
-
-func TestNonPlaceholderSessionsNeverKilled(t *testing.T) {
-	d := makeDirs(t)
-	saved := savedWithClient(t, d)
-	cases := []struct {
-		name  string
-		setup func(t *testing.T, b *testtmux.Server) string
-	}{
-		{"named session", func(t *testing.T, b *testtmux.Server) string {
-			b.NewSession("work", d.alpha, 80, 24)
-			return "work"
-		}},
-		{"numeric with two panes", func(t *testing.T, b *testtmux.Server) string {
-			b.Split(b.NewSession("0", d.alpha, 80, 24), d.alpha, true)
-			return "0"
-		}},
-		{"numeric with two windows", func(t *testing.T, b *testtmux.Server) string {
-			b.NewSession("0", d.alpha, 80, 24)
-			b.NewWindow("0", 1, d.alpha, "")
-			return "0"
-		}},
-		{"numeric with a background job", func(t *testing.T, b *testtmux.Server) string {
-			p := b.NewSession("0", d.alpha, 80, 24)
-			b.WaitForPaneCwd(p, d.alpha)
-			pidFile := filepath.Join(testtmux.TempDir(t), "pid")
-			b.Run("send-keys", "-t", p, "-l", fmt.Sprintf("sleep 300 & echo $! > '%s'", pidFile))
-			b.Run("send-keys", "-t", p, "Enter")
-			var pid int
-			testtmux.WaitFor(t, 5*time.Second, "background sleep to start", func() bool {
-				data, err := os.ReadFile(pidFile)
-				if err != nil {
-					return false
-				}
-				pid, err = strconv.Atoi(strings.TrimSpace(string(data)))
-				return err == nil
-			})
-			t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
-			// /bin/sh is bash on macOS and dash on Debian.
-			if cmd := b.Display("#{pane_current_command}", "-t", p); !slices.Contains([]string{"sh", "bash", "dash"}, cmd) {
-				t.Fatalf("pane command %q, want the shell in the foreground", cmd)
-			}
-			return "0"
-		}},
-		{"numeric running a program", func(t *testing.T, b *testtmux.Server) string {
-			p := b.NewSession("0", d.alpha, 80, 24)
-			// exec: dash (Debian's /bin/sh) keeps `sh -c` as the parent of a
-			// plain command, so the pane would still report the shell.
-			b.Run("respawn-pane", "-k", "-t", p, "exec sleep 300")
-			testtmux.WaitFor(t, 5*time.Second, "sleep to run", func() bool {
-				return b.Display("#{pane_current_command}", "-t", p) == "sleep"
-			})
-			return "0"
-		}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, from := range []string{"0", "work"} {
+		t.Run(from, func(t *testing.T) {
 			b := testtmux.Start(t)
-			from := tc.setup(t, b)
-			b.AttachControl(from)
-			restoreOnto(t, b, saved, t.TempDir())
-			if !sessionExists(b, from) {
-				t.Fatalf("session %q was killed", from)
+			pane := b.NewSession(from, d.alpha, 80, 24)
+			b.WaitForPaneCwd(pane, d.alpha)
+			client := b.AttachControl(from)
+			res := restoreOnto(t, b, saved, t.TempDir())
+			if !slices.Equal(res.Created, []string{"alpha", "beta"}) {
+				t.Fatalf("created %v", res.Created)
 			}
-			if got := clientState(b); len(got) != 1 || got[0][1] != "beta" {
-				t.Fatalf("client after restore: %q", got)
+			got := b.Query([]string{"#{client_name}", "#{client_session}", "#{client_last_session}", "#{pane_id}"}, "list-clients")
+			if len(got) != 1 || !slices.Equal(got[0], []string{client, from, "", pane}) {
+				t.Fatalf("client after restore: %q, want it still on %q", got, from)
 			}
 		})
-	}
-}
-
-func TestPlaceholderKeptWhenAnotherClientIsOnIt(t *testing.T) {
-	d := makeDirs(t)
-	saved := savedWithClient(t, d)
-	b := testtmux.Start(t)
-	b.NewSession("0", d.alpha, 80, 24)
-	b.AttachControl("0")
-	b.AttachControl("0")
-	restoreOnto(t, b, saved, t.TempDir())
-	if !sessionExists(b, "0") {
-		t.Fatal("session 0 killed while another client was attached to it")
 	}
 }
 

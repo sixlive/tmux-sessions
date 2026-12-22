@@ -125,9 +125,6 @@ func Capture(ctx context.Context, c *tmux.Client, det procs.Detector, now time.T
 		// server anyway.
 		return snap, warnings, nil
 	}
-	if snap.Client, err = captureClient(ctx, c); err != nil {
-		return nil, warnings, err
-	}
 	after, _, err := serverIdentity(ctx, c)
 	if err != nil {
 		return nil, warnings, err
@@ -298,14 +295,4 @@ func parsePane(r []string) (p snapshot.Pane, pid int, err error) {
 		}
 	}
 	return p, pid, nil
-}
-
-// captureClient records the most recently active client's session, or nil
-// when no client is attached.
-func captureClient(ctx context.Context, c *tmux.Client) (*snapshot.Client, error) {
-	ac, err := c.ActiveClient(ctx)
-	if err != nil || ac == nil {
-		return nil, err
-	}
-	return &snapshot.Client{Session: ac.Session, LastSession: ac.LastSession}, nil
 }

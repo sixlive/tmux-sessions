@@ -56,8 +56,7 @@ const specExample = `{
         }
       ]
     }
-  ],
-  "client": { "session": "handled", "last_session": "iris" }
+  ]
 }`
 
 func TestFieldNamesMatchSpec(t *testing.T) {
@@ -82,6 +81,24 @@ func TestFieldNamesMatchSpec(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("re-encoded document differs:\n%s", out)
+	}
+}
+
+// Snapshots written before client tracking was removed must stay restorable.
+func TestUnmarshalIgnoresOldClientField(t *testing.T) {
+	old := strings.TrimSuffix(specExample, "\n}") + `,
+  "client": { "session": "handled", "last_session": "iris" }
+}`
+	got, err := Unmarshal([]byte(old))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := Unmarshal([]byte(specExample))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v, want %+v", got, want)
 	}
 }
 

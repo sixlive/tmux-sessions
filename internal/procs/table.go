@@ -26,15 +26,6 @@ type Table struct {
 	children map[int][]int // ppid -> pids, ascending
 }
 
-// LoadTable runs ps once and parses its output.
-func LoadTable(ctx context.Context) (*Table, error) {
-	out, err := runPS(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return parseTable(out), nil
-}
-
 func runPS(ctx context.Context) (string, error) {
 	out, err := exec.CommandContext(ctx, "ps", "-A", "-o", psFormat).Output()
 	if err != nil {
@@ -74,11 +65,6 @@ func parseTable(out string) *Table {
 		slices.Sort(c)
 	}
 	return t
-}
-
-// HasChildren reports whether pid has any child process.
-func (t *Table) HasChildren(pid int) bool {
-	return len(t.children[pid]) > 0
 }
 
 // descendants returns the descendants of root (not root itself) in

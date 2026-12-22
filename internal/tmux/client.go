@@ -290,36 +290,18 @@ func (c *Client) Server(ctx context.Context) (ServerInfo, error) {
 	return ServerInfo{PID: pid, StartTime: start, Version: f[2], SocketPath: f[3]}, nil
 }
 
-// AttachedClient is a client attached to the server.
-type AttachedClient struct {
-	Name        string
-	Session     string
-	LastSession string
-}
-
-// ActiveClient returns the most recently active attached client, or nil
-// when no client is attached to a session.
-func (c *Client) ActiveClient(ctx context.Context) (*AttachedClient, error) {
-	recs, err := c.Query(ctx, []string{"#{client_activity}", "#{client_name}", "#{client_session}", "#{client_last_session}"}, "list-clients")
+// HasClient reports whether any client is attached to a session.
+func (c *Client) HasClient(ctx context.Context) (bool, error) {
+	recs, err := c.Query(ctx, []string{"#{client_session}"}, "list-clients")
 	if err != nil {
-		return nil, err
+		return false, err
 	}
-	var best *AttachedClient
-	var bestActivity int64 = -1
 	for _, r := range recs {
-		if r[2] == "" {
-			continue
-		}
-		activity, err := strconv.ParseInt(r[0], 10, 64)
-		if err != nil {
-			return nil, fmt.Errorf("client_activity %q: %w", r[0], err)
-		}
-		if activity > bestActivity {
-			bestActivity = activity
-			best = &AttachedClient{Name: r[1], Session: r[2], LastSession: r[3]}
+		if r[0] != "" {
+			return true, nil
 		}
 	}
-	return best, nil
+	return false, nil
 }
 
 // ErrFieldCount is returned for a record with the wrong number of fields.

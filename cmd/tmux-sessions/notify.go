@@ -45,6 +45,6 @@ func (e *env) notifyFailure(ctx context.Context, command string, err error) bool
 	if !e.notifyMsg(ctx, c, notifyProblem, fmt.Sprintf("✗ tmux-sessions %s: %v", command, err)) {
 		return false
 	}
-	client, err := c.ActiveClient(ctx)
-	return err == nil && client != nil
+	attached, err := c.HasClient(ctx)
+	return err == nil && attached
 }

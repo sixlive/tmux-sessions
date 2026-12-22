@@ -108,25 +108,28 @@ func TestCaptureRecordsServerState(t *testing.T) {
 			t.Errorf("detector got no pid: %+v", p)
 		}
 	}
-	if snap.Client != nil {
-		t.Errorf("no client attached, got %+v", snap.Client)
-	}
 }
 
-func TestCaptureRecordsClient(t *testing.T) {
+// Moving between sessions changes nothing a snapshot holds, so it must not
+// make the next save write a file.
+func TestSwitchingSessionsIsNotAChange(t *testing.T) {
 	s := testtmux.Start(t)
 	dir := testtmux.TempDir(t)
-	s.NewSession("one", dir, 80, 24)
-	s.NewSession("two", dir, 80, 24)
+	s.WaitForShell(s.NewSession("one", dir, 80, 24))
+	s.WaitForShell(s.NewSession("two", dir, 80, 24))
 	c := s.AttachControl("one")
-	s.Run("switch-client", "-c", c, "-t", "=two")
 
-	snap, _, err := save.Capture(t.Context(), s.Client, procs.Noop{}, time.Now())
+	before, _, err := save.Capture(t.Context(), s.Client, procs.Noop{}, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if snap.Client == nil || snap.Client.Session != "two" || snap.Client.LastSession != "one" {
-		t.Fatalf("client: %+v", snap.Client)
+	s.Run("switch-client", "-c", c, "-t", "=two")
+	after, _, err := save.Capture(t.Context(), s.Client, procs.Noop{}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !snapshot.SameContent(before, after) {
+		t.Errorf("snapshots differ after switching sessions:\n%+v\n%+v", before, after)
 	}
 }
 

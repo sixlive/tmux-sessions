@@ -7,9 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"slices"
 	"strconv"
-	"strings"
 
 	"github.com/sixlive/tmux-sessions/internal/procs"
 	"github.com/sixlive/tmux-sessions/internal/snapshot"
@@ -62,6 +60,7 @@ type paneCommand struct {
 }
 
 // Restore creates every session in snap that does not exist on the server.
+// Attached clients stay in the session they are in.
 // Per-session and per-pane problems are warnings; only failing to talk to
 // the server at all is an error.
 func Restore(ctx context.Context, snap *snapshot.Snapshot, opts Options) (Result, error) {
@@ -95,9 +94,6 @@ func Restore(ctx context.Context, snap *snapshot.Snapshot, opts Options) (Result
 		r.res.Created = append(r.res.Created, sess.Name)
 	}
 	r.sendCommands()
-	if snap.Client != nil {
-		r.switchClient(snap)
-	}
 	if err := MarkRestored(ctx, r.c); err != nil {
 		if !tmux.IsNoServer(err) {
 			return r.res, err
@@ -379,98 +375,6 @@ func (r *restorer) sendCommands() {
 			r.warn("%s: %s not restored: %v", pc.label, pc.restore.Kind, err)
 		}
 	}
-}
-
-// switchClient moves the most recently active attached client to the saved
-// session, with the saved last session as its alternate, then removes the
-// throwaway session the client came from if it looks auto-created.
-func (r *restorer) switchClient(snap *snapshot.Snapshot) {
-	saved := snap.Client
-	client, err := r.c.ActiveClient(r.ctx)
-	if err != nil {
-		if !tmux.IsNoServer(err) {
-			r.warn("client not switched: %v", err)
-		}
-		return
-	}
-	if client == nil {
-		return
-	}
-	ids, err := r.sessionIDs()
-	if err != nil {
-		r.warn("client not switched: %v", err)
-		return
-	}
-	target, ok := ids[saved.Session]
-	if !ok {
-		r.warn("client not switched: session %q does not exist", saved.Session)
-		return
-	}
-	if last, ok := ids[saved.LastSession]; ok && saved.LastSession != saved.Session {
-		if _, err := r.run("switch-client", "-c", client.Name, "-t", last); err != nil {
-			r.warn("client last session not restored: %v", err)
-		}
-	}
-	if _, err := r.run("switch-client", "-c", client.Name, "-t", target); err != nil {
-		r.warn("client not switched to %q: %v", saved.Session, err)
-		return
-	}
-	from := client.Session
-	inSnapshot := slices.ContainsFunc(snap.Sessions, func(s snapshot.Session) bool { return s.Name == from })
-	if fromID, ok := ids[from]; ok && from != saved.Session && !inSnapshot {
-		r.removePlaceholder(fromID, from)
-	}
-}
-
-// removePlaceholder kills the session the client was switched away from
-// when it is the throwaway one tmux made on start (e.g. `tmux` with no
-// arguments, then prefix C-r), and nobody else is attached to it.
-func (r *restorer) removePlaceholder(id, name string) {
-	f, err := r.c.DisplayFields(r.ctx, []string{"#{session_name}", "#{session_windows}", "#{window_panes}",
-		"#{pane_current_command}", "#{session_attached}", "#{pane_pid}"}, "-t", id)
-	if err != nil {
-		r.warn("session %q: not checked for removal: %v", name, err)
-		return
-	}
-	windows, err1 := strconv.Atoi(f[1])
-	panes, err2 := strconv.Atoi(f[2])
-	pid, err3 := strconv.Atoi(f[5])
-	if err1 != nil || err2 != nil || err3 != nil || f[0] != name || f[4] != "0" || !looksAutoCreated(f[0], windows, panes, f[3]) {
-		return
-	}
-	// A shell with children has a background job or a suspended program
-	// (vim after C-z): not a throwaway.
-	table, err := procs.LoadTable(r.ctx)
-	if err != nil {
-		r.warn("session %q: not checked for removal: %v", name, err)
-		return
-	}
-	if table.HasChildren(pid) {
-		r.note("kept session %q: its shell has running jobs", name)
-		return
-	}
-	if _, err := r.run("kill-session", "-t", id); err != nil {
-		r.warn("session %q: placeholder not removed: %v", name, err)
-		return
-	}
-	r.note("removed placeholder session %q", name)
-}
-
-// looksAutoCreated reports whether a session is the kind tmux creates when
-// started without a session name: a numeric name, one window, one pane, and
-// a shell as the pane's current command.
-func looksAutoCreated(name string, windows, panes int, command string) bool {
-	if name == "" || strings.Trim(name, "0123456789") != "" {
-		return false
-	}
-	if windows != 1 || panes != 1 {
-		return false
-	}
-	switch strings.TrimPrefix(command, "-") {
-	case "zsh", "bash", "fish", "sh", "dash", "ksh":
-		return true
-	}
-	return false
 }
 
 // Select picks the snapshot `restore` with no FILE uses (and boot), among

@@ -57,9 +57,6 @@ func TestParseTable(t *testing.T) {
 	if fg, ok := tb.foreground(100); !ok || fg.PID != 400 {
 		t.Errorf("foreground = %+v, %v; want 400", fg, ok)
 	}
-	if !tb.HasChildren(100) || tb.HasChildren(400) || tb.HasChildren(999) {
-		t.Error("HasChildren wrong")
-	}
 }
 
 func TestDescendantsCycle(t *testing.T) {
