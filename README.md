@@ -69,9 +69,26 @@ Hit `prefix` + `I` to install it. The plugin runs `boot` and sets up `prefix` + 
 
 If `tmux-sessions` is already on your `PATH`, the plugin uses that one. If it isn't, the plugin downloads the release binary into its own folder the first time it loads, and again after `prefix` + `U` pulls a new version. Pin a release with `set -g @plugin 'sixlive/tmux-sessions#v0.1.0'`.
 
-Settings still live in the config file below. There aren't any `@tmux-sessions` options.
+Settings still live in the config file below, and none of them are tmux options.
 
 Keep TPM's `run '~/.tmux/plugins/tpm/tpm'` line in the foreground (no `-b`) for the same reason as above.
+
+### Seeing your saves
+
+Hit `prefix` + `C-s` and you get one line in your status bar, like `✓ Saved 3 sessions, 12 panes`. `prefix` + `C-r` does the same for restores. If something goes wrong, the message tells you why.
+
+The daemon stays quiet by default. If you want to know when it saves, add its indicator to your `tmux.conf`:
+
+```tmux
+set -g status-right-length 60
+set -ag status-right ' #{@tmux-sessions-status}'
+```
+
+You'll see `✓ saved` for 3 seconds whenever an auto-save writes a new snapshot. The rest of the time it's empty.
+
+`✗ save failed` sticks around until a save works. Check `daemon.log` in the save directory for the reason.
+
+tmux cuts `status-right` off at 40 characters by default, and the stock one is already about that long, so that's what the first line is for. Skip it if yours is already higher. If a theme sets your `status-right`, put these after the theme loads. With TPM, that means below the `run '~/.tmux/plugins/tpm/tpm'` line.
 
 ## How it works
 
@@ -147,6 +164,8 @@ An unknown key is an error that names the key, so a typo shows up the first time
 | `tmux-sessions version` | Print the version |
 
 Every command takes `--socket-name` and `--socket-path` to point at a different tmux server (the same as tmux's `-L` and `-S`), and `--config` for a different config file.
+
+`save` and `restore` also take `--notify`, which is what the key bindings use. It puts the result in the tmux status line and prints nothing to stdout. If it fails while you're attached to tmux, you get the error there and the command still exits 0, so leave `--notify` off in scripts.
 
 ## Moving off resurrect
 

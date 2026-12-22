@@ -133,7 +133,7 @@ func (e *env) addGlobalFlags(fs *flag.FlagSet) {
 	fs.StringVar(&e.socketPath, "socket-path", e.socketPath, "tmux socket path (tmux -S)")
 	fs.StringVar(&e.configPath, "config", e.configPath, "config file (default $XDG_CONFIG_HOME/tmux-sessions/config.toml)")
 	fs.StringVar(&e.dir, "dir", e.dir, "snapshot directory (overrides config)")
-	fs.BoolVar(&e.notify, "notify", e.notify, "show a message in tmux when done")
+	fs.BoolVar(&e.notify, "notify", e.notify, "report in the tmux status line instead of on stdout (for key bindings)")
 }
 
 func (e *env) configEnv() (config.Env, error) {
@@ -192,19 +192,15 @@ func (e *env) store() (*snapshot.Store, error) {
 	return &snapshot.Store{Dir: cfg.Dir}, nil
 }
 
-// notifyf shows msg on the tmux server when --notify was given. Failure to
-// notify is not worth failing the command over.
-func (e *env) notifyf(ctx context.Context, c *tmux.Client, format string, args ...any) {
-	if !e.notify {
+// printf writes to stdout, except under --notify: tmux's run-shell shows a
+// command's stdout in a view-mode screen over the active pane, which would
+// bury the status-line message.
+func (e *env) printf(format string, args ...any) {
+	if e.notify {
 		return
 	}
-	msg := "tmux-sessions: " + fmt.Sprintf(format, args...)
-	if _, err := c.Run(ctx, "display-message", tmux.EscapeFormat(msg)); err != nil {
-		fmt.Fprintf(e.stderr, "warning: notify: %v\n", err)
-	}
+	fmt.Fprintf(e.stdout, format, args...)
 }
-
-func (e *env) printf(format string, args ...any) { fmt.Fprintf(e.stdout, format, args...) }
 
 func (e *env) warnf(format string, args ...any) {
 	fmt.Fprintf(e.stderr, "warning: "+format+"\n", args...)
@@ -271,6 +267,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		fmt.Fprintf(stderr, "tmux-sessions %s: %v\n", cmd.name, err)
 		if _, ok := errors.AsType[usageError](err); ok {
 			return exitUsage
+		}
+		if e.notifyFailure(ctx, cmd.name, err) {
+			return exitOK
 		}
 		return exitRuntime
 	}

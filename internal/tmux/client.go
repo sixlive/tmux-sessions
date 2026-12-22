@@ -259,6 +259,12 @@ func (c *Client) SetServerOption(ctx context.Context, name, value string) error 
 	return err
 }
 
+// UnsetServerOption removes a user (@) server option; unset ones are fine.
+func (c *Client) UnsetServerOption(ctx context.Context, name string) error {
+	_, err := c.Run(ctx, "set-option", "-s", "-q", "-u", name)
+	return err
+}
+
 // ServerInfo identifies a running tmux server.
 type ServerInfo struct {
 	PID        int

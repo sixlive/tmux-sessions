@@ -26,31 +26,46 @@ func runRestore(ctx context.Context, e *env, args []string, latest bool) error {
 
 	path, snap, err := pickSnapshot(ctx, e, c, st, args, latest)
 	if err != nil {
-		e.notifyf(ctx, c, "restore failed: %v", err)
 		return err
 	}
 	if snap == nil {
 		e.printf("no snapshot from an earlier tmux server on this socket to restore in %s (use --latest for the newest one)\n", st.Dir)
-		e.notifyf(ctx, c, "nothing to restore")
+		e.notifyMsg(ctx, c, notifyDone, "Nothing to restore")
 		markRestored(ctx, e, c)
 		return nil
 	}
 
+	e.notifyMsg(ctx, c, notifyProgress, fmt.Sprintf("Restoring %s…", plural(len(snap.Sessions), "session")))
 	res, err := restore.Restore(ctx, snap, restore.Options{Client: c, Log: e.stderr})
 	if err != nil {
-		e.notifyf(ctx, c, "restore failed: %v", err)
 		return err
 	}
 	e.printf("restored %d sessions from %s\n", len(res.Created), path)
 	if len(res.Skipped) > 0 {
 		e.printf("left existing sessions alone: %s\n", strings.Join(res.Skipped, ", "))
 	}
-	msg := "restored " + plural(len(res.Created), "session")
+	d := notifyDone
 	if len(res.Warnings) > 0 {
-		msg += " (" + plural(len(res.Warnings), "warning") + ")"
+		d = notifyProblem
 	}
-	e.notifyf(ctx, c, "%s", msg)
+	e.notifyMsg(ctx, c, d, restoreSummary(res))
 	return nil
+}
+
+// restoreSummary is the one-line outcome. It quotes the first warning,
+// because run-shell discards stderr, where the full list goes.
+func restoreSummary(res restore.Result) string {
+	msg := "Restored " + plural(len(res.Created), "session")
+	if len(res.Created) == 0 && len(res.Skipped) > 0 {
+		msg = "Nothing to restore"
+	}
+	if len(res.Skipped) > 0 {
+		msg += fmt.Sprintf(", %d already open", len(res.Skipped))
+	}
+	if len(res.Warnings) == 0 {
+		return "✓ " + msg
+	}
+	return fmt.Sprintf("! %s, %s: %s", msg, plural(len(res.Warnings), "warning"), res.Warnings[0])
 }
 
 // pickSnapshot returns the snapshot to restore, or nil when none qualifies.

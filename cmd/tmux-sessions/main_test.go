@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sixlive/tmux-sessions/internal/daemon"
 	"github.com/sixlive/tmux-sessions/internal/snapshot"
 	"github.com/sixlive/tmux-sessions/internal/testtmux"
 )
@@ -272,20 +273,103 @@ func sessionExists(s *testtmux.Server, name string) bool {
 	return err == nil
 }
 
-// --notify shows a display-message on the server; tmux records it in the
-// server's message log.
-func TestNotifyShowsMessage(t *testing.T) {
+// --notify reports in the status line (tmux records it in the server's
+// message log) and keeps stdout empty, which run-shell would otherwise show
+// over the active pane.
+func TestNotifyShowsMessageAndKeepsStdoutEmpty(t *testing.T) {
 	s := testtmux.Start(t)
 	s.NewSession("x", testtmux.TempDir(t), 80, 24)
 	c := newCLI(t)
-	const msg = "tmux-sessions: saved 1 session"
 
 	c.mustRun("save", "--socket-name", s.Name)
-	if log := s.Run("show-messages"); strings.Contains(log, "tmux-sessions:") {
+	if log := s.Run("show-messages"); strings.Contains(log, "display-message -d") {
 		t.Fatalf("message shown without --notify:\n%s", log)
 	}
-	c.mustRun("save", "--notify", "--socket-name", s.Name, "--dir", t.TempDir())
-	if log := s.Run("show-messages"); !strings.Contains(log, "display-message") || !strings.Contains(log, msg) {
-		t.Fatalf("no %q display-message in the message log:\n%s", msg, log)
+	c.notifies(s, "✓ Saved 1 session, 1 pane", "save", "--dir", t.TempDir())
+	c.notifies(s, "✓ Already saved, nothing changed", "save")
+	c.notifies(s, "Nothing to restore", "restore")
+	c.notifies(s, "✓ Nothing to restore, 1 already open", "restore", "--latest")
+
+	s.Restart()
+	c.notifies(s, "✓ Restored 1 session", "restore")
+	if log := s.Run("show-messages"); !strings.Contains(log, "Restoring 1 session…") {
+		t.Errorf("no progress message:\n%s", log)
+	}
+}
+
+func TestNotifyRestoreQuotesWarning(t *testing.T) {
+	c := newCLI(t)
+	s := testtmux.Start(t)
+	dir := filepath.Join(testtmux.TempDir(t), "gone")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pane := s.NewSession("work", dir, 80, 24)
+	s.WaitForPaneCwd(pane, dir)
+	c.mustRun("save", "--socket-name", s.Name)
+	s.Restart()
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	c.notifies(s, "! Restored 1 session, 2 warnings: work: session directory "+dir+" missing", "restore")
+}
+
+// notifies runs args with --notify and checks for msg in the message log.
+func (c *cli) notifies(s *testtmux.Server, msg string, args ...string) {
+	c.t.Helper()
+	if out := c.mustRun(append(args, "--notify", "--socket-name", s.Name)...); out != "" {
+		c.t.Errorf("%v --notify wrote to stdout: %q", args, out)
+	}
+	if log := s.Run("show-messages"); !strings.Contains(log, msg) {
+		c.t.Errorf("%v: no %q in the message log:\n%s", args, msg, log)
+	}
+}
+
+// A failure someone can see in the status line exits 0, so run-shell does
+// not cover the pane with "returned 1". With nobody attached it exits 1.
+func TestNotifyFailure(t *testing.T) {
+	c := newCLI(t)
+	s := testtmux.Start(t)
+	s.NewSession("x", testtmux.TempDir(t), 80, 24)
+	args := []string{"save", "--notify", "--socket-name", s.Name, "--config", "/nonexistent.toml"}
+	if code, _, _ := c.run(args...); code != exitRuntime {
+		t.Errorf("no client attached: exit %d, want %d", code, exitRuntime)
+	}
+	s.AttachControl("x")
+	if code, _, _ := c.run(args...); code != exitOK {
+		t.Errorf("client attached: exit %d, want %d", code, exitOK)
+	}
+	if log := s.Run("show-messages"); !strings.Contains(log, "✗ tmux-sessions save: read config") {
+		t.Errorf("no failure message:\n%s", log)
+	}
+	if code, _, _ := c.run("save", "--socket-name", s.Name, "--config", "/nonexistent.toml"); code != exitRuntime {
+		t.Errorf("without --notify: exit %d, want %d", code, exitRuntime)
+	}
+}
+
+func TestBindingLeavesPaneAlone(t *testing.T) {
+	b := newBootEnv(t, "")
+	s := testtmux.Start(t)
+	pane := s.NewSession("x", testtmux.TempDir(t), 80, 24)
+	s.AttachControl("x")
+	for _, dir := range []string{b.dir, b.cfgFile + "/not-a-dir"} { // success, failure
+		s.Run("run-shell", "-t", pane, binPath+" save --notify --config "+b.cfgFile+" --dir "+dir)
+		if mode := s.Display("#{pane_mode}", "-t", pane); mode != "" {
+			t.Errorf("save to %s left the pane in %s", dir, mode)
+		}
+	}
+	if log := s.Run("show-messages"); !strings.Contains(log, "✓ Saved 1 session") || !strings.Contains(log, "✗ tmux-sessions save:") {
+		t.Errorf("messages missing:\n%s", log)
+	}
+}
+
+func TestSaveClearsFailedIndicator(t *testing.T) {
+	c := newCLI(t)
+	s := testtmux.Start(t)
+	s.NewSession("x", testtmux.TempDir(t), 80, 24)
+	s.Run("set-option", "-s", daemon.StatusOption, daemon.StatusFailed)
+	c.mustRun("save", "--socket-name", s.Name)
+	if got := s.Display("#{" + daemon.StatusOption + "}"); got != "" {
+		t.Errorf("indicator still %q after a manual save", got)
 	}
 }

@@ -27,6 +27,8 @@ type Options struct {
 	SaveInterval time.Duration
 	// LivenessInterval defaults to DefaultLivenessInterval; tests shorten it.
 	LivenessInterval time.Duration
+	// StatusDuration defaults to DefaultStatusDuration; tests shorten it.
+	StatusDuration time.Duration
 	// Save runs one guarded save.
 	Save func(ctx context.Context) (save.Result, error)
 	// Log receives timestamped lines.
@@ -37,6 +39,8 @@ type loop struct {
 	Options
 	log *log.Logger
 	pid int // the server's
+	// clear fires when the saved indicator is due to go; nil otherwise.
+	clear <-chan time.Time
 }
 
 // Run holds the lock for the server c talks to and saves every SaveInterval
@@ -48,6 +52,9 @@ type loop struct {
 func Run(ctx context.Context, o Options) error {
 	if o.LivenessInterval <= 0 {
 		o.LivenessInterval = DefaultLivenessInterval
+	}
+	if o.StatusDuration <= 0 {
+		o.StatusDuration = DefaultStatusDuration
 	}
 	if o.SaveInterval <= 0 {
 		return errors.New("save interval must be positive")
@@ -82,6 +89,8 @@ func Run(ctx context.Context, o Options) error {
 }
 
 func (l *loop) run(ctx context.Context) {
+	// A daemon that was killed may have left its indicator up.
+	l.clearStatus(ctx)
 	saveT := time.NewTicker(l.SaveInterval)
 	defer saveT.Stop()
 	liveT := time.NewTicker(l.LivenessInterval)
@@ -90,6 +99,8 @@ func (l *loop) run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			l.log.Print("signal received; exiting without a save")
+			// ctx is done, but the server may well live on.
+			l.clearStatus(context.WithoutCancel(ctx))
 			return
 		case <-liveT.C:
 			if !l.sameServer(ctx) {
@@ -98,6 +109,8 @@ func (l *loop) run(ctx context.Context) {
 			}
 		case <-saveT.C:
 			l.save(ctx)
+		case <-l.clear:
+			l.clearStatus(ctx)
 		}
 	}
 }
@@ -128,9 +141,12 @@ func (l *loop) save(ctx context.Context) {
 		l.log.Print("periodic save skipped: server has no sessions")
 	case err != nil:
 		l.log.Printf("periodic save failed: %v", err)
+		l.showFailed(ctx)
 	case res.Written:
 		l.log.Printf("periodic save wrote %s", res.Path)
+		l.showSaved(ctx)
 	default:
 		l.log.Print("periodic save: unchanged")
+		l.clearStatus(ctx)
 	}
 }

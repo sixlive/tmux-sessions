@@ -63,13 +63,8 @@ func bootRestore(ctx context.Context, e *env, c *tmux.Client, cfg config.Config,
 	if err != nil || snap == nil {
 		return err
 	}
-	res, err := restore.Restore(ctx, snap, restore.Options{Client: c, Log: e.stderr})
-	if err != nil {
-		e.notifyf(ctx, c, "restore failed: %v", err)
-		return err
-	}
-	e.notifyf(ctx, c, "restored %s", plural(len(res.Created), "session"))
-	return nil
+	_, err = restore.Restore(ctx, snap, restore.Options{Client: c, Log: e.stderr})
+	return err
 }
 
 // ensureDaemon starts a detached daemon unless one already holds this
